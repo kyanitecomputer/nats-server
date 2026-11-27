@@ -5589,15 +5589,24 @@ func (mset *stream) unsubscribe(sub *subscription) {
 
 func (mset *stream) setupStore(fsCfg *FileStoreConfig, recovering bool) error {
 	mset.mu.Lock()
-	switch mset.cfg.Storage {
-	case MemoryStorage:
+	switch provider := streamStoreProvider(mset.cfg.Storage); {
+	case provider != nil:
+		// The provider gets copies, since it is outside of our locking.
+		cfg, pfsCfg := mset.cfg, *fsCfg
+		store, err := provider(StreamStoreConfig{StreamConfig: &cfg, FileConfig: &pfsCfg, Created: mset.created, Recovering: recovering})
+		if err != nil {
+			mset.mu.Unlock()
+			return err
+		}
+		mset.store = store
+	case mset.cfg.Storage == MemoryStorage:
 		ms, err := newMemStoreWithMode(&mset.cfg, recovering)
 		if err != nil {
 			mset.mu.Unlock()
 			return err
 		}
 		mset.store = ms
-	case FileStorage:
+	case mset.cfg.Storage == FileStorage:
 		s := mset.srv
 		prf := s.jsKeyGen(s.getOpts().JetStreamKey, mset.acc.Name)
 		if prf != nil {
@@ -5613,6 +5622,9 @@ func (mset *stream) setupStore(fsCfg *FileStoreConfig, recovering bool) error {
 			return err
 		}
 		mset.store = fs
+	default:
+		mset.mu.Unlock()
+		return fmt.Errorf("no stream store for storage type %v", mset.cfg.Storage)
 	}
 	// This will fire the callback but we do not require the lock since md will be 0 here.
 	mset.store.RegisterStorageUpdates(mset.storeUpdates)
@@ -7872,8 +7884,8 @@ func (mset *stream) processJetStreamAtomicBatchMsg(batchId, subject, reply strin
 	}
 
 	// Persist, but optimize if we're committing because we already know last.
-	// If the underlying store is file-based we need to persist everything to survive hard kills, because we're R1.
-	if !commit || b.store.Type() == FileStorage {
+	// If the underlying store is persistent we need to persist everything to survive hard kills, because we're R1.
+	if !commit || b.store.Type() != MemoryStorage {
 		seq, _, err := b.store.StoreMsg(subject, hdr, msg, 0)
 		if err != nil || seq != batchSeq {
 			b.cleanupLocked(batchId, batches)
@@ -7965,7 +7977,7 @@ func (mset *stream) processJetStreamAtomicBatchMsg(batchId, subject, reply strin
 
 	diff := &batchStagedDiff{}
 	for seq := uint64(1); seq <= batchSeq; seq++ {
-		if seq == batchSeq && !commitEob && b.store.Type() != FileStorage {
+		if seq == batchSeq && !commitEob && b.store.Type() == MemoryStorage {
 			bsubj, bhdr, bmsg = subject, hdr, msg
 		} else if sm, err = b.store.LoadMsg(seq, &smv); sm != nil && err == nil {
 			bsubj, bhdr, bmsg = sm.subj, sm.hdr, sm.msg

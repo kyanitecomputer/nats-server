@@ -5827,7 +5827,8 @@ func (n *raft) entryStoreSize(ae *appendEntry) uint64 {
 	if ae == nil || ae.buf == nil {
 		return 0
 	}
-	if n.wtype == FileStorage {
+	// Stores of registered providers are sized like the file store.
+	if n.wtype != MemoryStorage {
 		return fileStoreMsgSize(_EMPTY_, nil, ae.buf)
 	}
 	return memStoreMsgSize(_EMPTY_, nil, ae.buf)

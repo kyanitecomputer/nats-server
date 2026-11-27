@@ -128,6 +128,19 @@ func getBatchStoreDir(storeDir, streamName, batchId string) (string, string) {
 }
 
 func newBatchStore(mset *stream, batchId string, replicas int, storage StorageType, storeDir, streamName string) (StreamStore, error) {
+	// A registered provider stages R1 batches like the file store, in a store of its own.
+	if provider := streamStoreProvider(storage); replicas == 1 && provider != nil {
+		bname, storeDir := getBatchStoreDir(storeDir, streamName, batchId)
+		return provider(StreamStoreConfig{
+			StreamConfig: &StreamConfig{Name: bname, Storage: storage},
+			FileConfig: &FileStoreConfig{
+				AsyncFlush:  true,
+				SyncOnFlush: true,
+				BlockSize:   defaultLargeBlockSize,
+				StoreDir:    storeDir,
+			},
+		})
+	}
 	if replicas == 1 && storage == FileStorage {
 		bname, storeDir := getBatchStoreDir(storeDir, streamName, batchId)
 		s := mset.srv
@@ -1004,7 +1017,8 @@ func checkMsgHeadersPreClusteredProposal(
 		diff.inflight = make(map[string]*inflightSubjectRunningTotal, 1)
 	}
 	var sz uint64
-	if mset.store.Type() == FileStorage {
+	// Stores of registered providers are sized like the file store.
+	if mset.store.Type() != MemoryStorage {
 		sz = fileStoreMsgSizeRaw(len(subject), len(hdr), len(msg))
 	} else {
 		sz = memStoreMsgSizeRaw(len(subject), len(hdr), len(msg))

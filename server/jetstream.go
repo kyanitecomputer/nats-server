@@ -1914,11 +1914,11 @@ func (jsa *jsAccount) reservedStorage(tier string, untiered bool) (mem, store ui
 		mset.cfgMu.RUnlock()
 		if (tier == _EMPTY_ || tier == tierName(replicas)) && maxBytes > 0 {
 			reserved := reportedReservation(untiered, replicas, maxBytes)
-			switch storage {
-			case FileStorage:
-				store += reserved
-			case MemoryStorage:
+			// Stores of registered providers count as file storage.
+			if storage == MemoryStorage {
 				mem += reserved
+			} else {
+				store += reserved
 			}
 		}
 	}
@@ -1932,11 +1932,11 @@ func reservedStorage(sas map[string]*streamAssignment, tier string, untiered boo
 		cfg := sa.Config
 		if (tier == _EMPTY_ || tier == tierName(cfg.Replicas)) && cfg.MaxBytes > 0 {
 			reserved := reportedReservation(untiered, cfg.Replicas, cfg.MaxBytes)
-			switch cfg.Storage {
-			case FileStorage:
-				store += reserved
-			case MemoryStorage:
+			// Stores of registered providers count as file storage.
+			if cfg.Storage == MemoryStorage {
 				mem += reserved
+			} else {
+				store += reserved
 			}
 		}
 	}
@@ -2664,8 +2664,8 @@ func (js *jetStream) checkBytesLimits(selectedLimits *JetStreamAccountLimits, ti
 	serverBytes := addSaturate(addBytes, maxBytesOffset)
 	accountBytes := accountReservation(tier, replicas, serverBytes)
 
-	switch storage {
-	case MemoryStorage:
+	// Stores of registered providers count as file storage.
+	if storage == MemoryStorage {
 		// Account limits defined.
 		if selectedLimits.MaxMemory >= 0 && (currentRes > selectedLimits.MaxMemory || accountBytes > selectedLimits.MaxMemory-currentRes) {
 			return NewJSMemoryResourcesExceededError()
@@ -2674,7 +2674,7 @@ func (js *jetStream) checkBytesLimits(selectedLimits *JetStreamAccountLimits, ti
 		if checkServer && (js.memReserved > js.config.MaxMemory || serverBytes > js.config.MaxMemory-js.memReserved) {
 			return NewJSMemoryResourcesExceededError()
 		}
-	case FileStorage:
+	} else {
 		// Account limits defined.
 		if selectedLimits.MaxStore >= 0 && (currentRes > selectedLimits.MaxStore || accountBytes > selectedLimits.MaxStore-currentRes) {
 			return NewJSStorageResourcesExceededError()
@@ -2826,10 +2826,10 @@ func (js *jetStream) reserveStreamResources(cfg *StreamConfig) {
 	}
 
 	js.mu.Lock()
-	switch cfg.Storage {
-	case MemoryStorage:
+	// Stores of registered providers count as file storage.
+	if cfg.Storage == MemoryStorage {
 		js.memReserved += cfg.MaxBytes
-	case FileStorage:
+	} else {
 		js.storeReserved += cfg.MaxBytes
 	}
 	s, clustered := js.srv, !js.standAlone
@@ -2847,10 +2847,10 @@ func (js *jetStream) releaseStreamResources(cfg *StreamConfig) {
 	}
 
 	js.mu.Lock()
-	switch cfg.Storage {
-	case MemoryStorage:
+	// Stores of registered providers count as file storage.
+	if cfg.Storage == MemoryStorage {
 		js.memReserved -= cfg.MaxBytes
-	case FileStorage:
+	} else {
 		js.storeReserved -= cfg.MaxBytes
 	}
 	s, clustered := js.srv, !js.standAlone
