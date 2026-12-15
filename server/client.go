@@ -6348,6 +6348,19 @@ func (c *client) flushAndClose(minimalFlush bool) {
 				c.out.wdl = lowWriteDeadline
 			}
 		}
+		// An in-process connection is a net.Pipe, which has no buffer: a
+		// write returns only when the peer reads it. A client that is still
+		// writing, such as nats.go sending PING right after CONNECT, does not
+		// read until that write is done, so flushing an error to it (for
+		// example after an authorization failure) would block until the write
+		// deadline. Keep reading and discarding what the client sends until
+		// the connection is closed below.
+		if srv, nc := c.srv, c.nc; c.iproc && srv != nil && nc != nil {
+			srv.startGoRoutine(func() {
+				defer srv.grWG.Done()
+				io.Copy(io.Discard, nc)
+			})
+		}
 		c.flushOutbound()
 	}
 	for i := range c.out.nb {
