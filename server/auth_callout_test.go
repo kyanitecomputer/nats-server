@@ -278,6 +278,39 @@ func (at *authTest) Cleanup() {
 	}
 }
 
+// The callout runs while the server handles CONNECT, and an in-process client
+// is still writing PING then. The refusal must reach it without waiting for
+// the write deadline.
+func TestAuthCalloutInProcessDenied(t *testing.T) {
+	conf := `
+		listen: "127.0.0.1:-1"
+		write_deadline: "2s"
+		authorization {
+			timeout: 1s
+			users: [ { user: "auth", password: "pwd" } ]
+			auth_callout {
+				issuer: "ABJHLOVMPA4CI6R5KLNGOB4GSLNIY7IOUPAJC4YFNDLQVIOBYQGUWVLA"
+				auth_users: [ auth ]
+			}
+		}
+	`
+	handler := func(m *nats.Msg) {
+		user, si, _, _, _ := decodeAuthRequest(t, m.Data)
+		m.Respond(serviceResponse(t, user, si.ID, _EMPTY_, "denied", 0))
+	}
+	at := NewAuthTest(t, conf, handler, nats.UserInfo("auth", "pwd"))
+	defer at.Cleanup()
+
+	nc, err := nats.Connect(_EMPTY_, nats.InProcessServer(at.srv), nats.NoReconnect(), nats.UserInfo("dlc", "zzz"))
+	if err == nil {
+		nc.Close()
+		t.Fatal("Expected connect to fail, it did not")
+	}
+	if !errors.Is(err, nats.ErrAuthorization) {
+		t.Fatalf("Expected %v, got %v", nats.ErrAuthorization, err)
+	}
+}
+
 func TestAuthCalloutReloadAuthChanges(t *testing.T) {
 	conf := `
 		listen: "127.0.0.1:-1"
